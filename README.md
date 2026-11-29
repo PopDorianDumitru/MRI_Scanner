@@ -37,6 +37,32 @@ flowchart LR
 
 The [backend test suite](app/backend/tests) covers request validation, preprocessing, and API responses. Integration tests exercise the route-to-service path with mocked model outputs.
 
+## How I trained the models
+
+### Generating MRI slices with R3GAN
+
+A generative adversarial network (GAN) trains two networks together. The **generator** takes random noise and a severity label and produces a synthetic MRI slice. The **discriminator** scores a real slice and a generated slice from the same class. R3GAN learns from the difference between those scores and uses gradient penalties on both real and generated inputs to stabilize training. In the app, the generator runs on its own, so the same label can produce different slices from different random inputs. [R3GAN paper](https://proceedings.neurips.cc/paper_files/paper/2024/hash/4e2acb1e1c8e297d394ae29ed9535172-Abstract-Conference.html)
+
+```mermaid
+flowchart LR
+    Z["Random noise"] --> G["Generator"]
+    Y["Severity label"] --> G
+    G --> S["Synthetic MRI slice"]
+    S --> D["Discriminator compares scores"]
+    R["Real MRI slice from the same class"] --> D
+    Y --> D
+    D -. Training feedback .-> G
+    S --> UI["App preview or classifier training data"]
+```
+
+I matched T1-weighted scans from OASIS-3 to each participant's nearest Clinical Dementia Rating (CDR) assessment, then extracted and resized central axial slices to 128 × 128. For the conditional generator, I used a dataset of 10,325 labeled slices across five severity classes. I trained on one Colab A100 with a batch size of 24. The saved run logged roughly 94,000 image presentations, including repeat passes through the dataset. [OASIS-3 dataset paper](https://doi.org/10.1101/2019.12.13.19014902) · [Training configuration](models/model_alpha/training_options.json) · [Training log](models/model_alpha/stats.jsonl)
+
+### Testing synthetic data with a separate classifier
+
+I trained a five-class 2D CNN with three convolutional blocks, using Adam and cross-entropy. I compared training on real slices alone, a 4:1 mix of real and GAN-generated slices, and synthetic slices alone. All three variants were evaluated on real MRI slices.
+
+The real-only and 4:1 runs both reached **73% overall accuracy** on the slice-level test set. With the 4:1 mix, recall for the Severe class rose from **48% to 73%**, while recall for the Moderate class fell from **70% to 47%**. The split was stratified by class at the slice level. A patient-level evaluation would be needed to measure how well the classifier generalizes to new patients. [CNN architecture](R3GAN/MRI2DCNN.py)
+
 ## Run locally
 
 You’ll need Docker with Compose, Node.js 20+, and the project’s two trained checkpoints. The public repository contains the application and a bundled example scan. The checkpoints are stored separately and must be available before the API starts.
